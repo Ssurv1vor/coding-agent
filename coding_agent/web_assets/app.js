@@ -13,6 +13,9 @@ const activity = byId("activity");
 const openWorkspace = byId("open-workspace");
 const workspaceDialog = byId("workspace-dialog");
 const fileDialog = byId("file-dialog");
+const historyPanel = byId("history-panel");
+const historyList = byId("history-list");
+const historyToggle = byId("history-toggle");
 
 const toolNames = {
   list_files: "查看目录", read_file: "读取文件", write_file: "创建文件",
@@ -23,6 +26,7 @@ let state = null;
 let connected = false;
 let posting = false;
 let lastMessages = "";
+let lastHistory = "";
 let folder = ".";
 let listingRequest = 0;
 let previewRequest = 0;
@@ -80,7 +84,7 @@ function formatReply(container, text) {
   }
 }
 
-function renderMessages(items) {
+function renderMessages(items, reopened) {
   const snapshot = JSON.stringify(items);
   if (snapshot === lastMessages) return;
   lastMessages = snapshot;
@@ -96,12 +100,32 @@ function renderMessages(items) {
     article.append(label, body);
     return article;
   }));
-  if (atBottom || items.at(-1)?.role === "user") conversation.scrollTop = conversation.scrollHeight;
+  if (reopened || atBottom || items.at(-1)?.role === "user") conversation.scrollTop = conversation.scrollHeight;
+}
+
+function renderHistory() {
+  const items = state.conversations ?? [];
+  const snapshot = JSON.stringify([state.conversation_id, items]);
+  if (snapshot === lastHistory) return;
+  lastHistory = snapshot;
+  byId("history-empty").hidden = items.length !== 0;
+  historyList.replaceChildren(...items.map((entry) => {
+    const item = element("li");
+    const button = element("button", "", "history-entry");
+    button.type = "button";
+    button.dataset.id = entry.id;
+    button.title = `${entry.title}\n${entry.workspace}`;
+    if (entry.id === state.conversation_id) button.setAttribute("aria-current", "true");
+    const workspace = entry.workspace.replace(/[/\\]+$/, "").split(/[/\\]/).at(-1) || entry.workspace;
+    button.append(element("span", entry.title, "history-title"), element("span", workspace, "history-workspace"));
+    item.append(button);
+    return item;
+  }));
 }
 
 function renderActivity() {
   byId("activity-empty").hidden = state.tools.length !== 0;
-  byId("round").textContent = state.round ? `${state.round} / ${state.max_rounds} 轮` : "";
+  byId("round").textContent = state.round ? `${state.round}${state.round_limit ? ` / ${state.round_limit}` : ""} 轮` : "";
   const toolList = byId("tools");
   const previous = [...toolList.children];
   toolList.replaceChildren(...state.tools.map((tool, index) => {
@@ -132,9 +156,11 @@ function renderActivity() {
 }
 
 function updateControls() {
-  send.disabled = !connected || posting || !!state?.busy || !promptField.value.trim();
+  promptField.readOnly = state?.workspace_available === false;
+  send.disabled = !connected || posting || !!state?.busy || promptField.readOnly || !promptField.value.trim();
   reset.disabled = !connected || posting || !!state?.busy;
   openWorkspace.disabled = reset.disabled;
+  historyList.querySelectorAll("button").forEach((button) => { button.disabled = reset.disabled; });
 }
 
 function render(data) {
@@ -146,7 +172,10 @@ function render(data) {
   byId("workspace-name").textContent = state.workspace_name;
   byId("workspace-path").textContent = state.workspace;
   byId("workspace-path").title = state.workspace;
-  byId("workspace-mode").textContent = state.allow_run ? "文件管理 · 已启用测试" : "文件管理";
+  const workspaceModes = ["文件管理"];
+  if (state.allow_run) workspaceModes.push("已启用测试");
+  if (state.permanent_delete) workspaceModes.push("直接删除");
+  byId("workspace-mode").textContent = state.workspace_available === false ? "工作区不可用 · 可查看历史" : workspaceModes.join(" · ");
   if (projectChanged) {
     if (fileDialog.open) fileDialog.close();
     setFilesOpen(false);
@@ -154,10 +183,14 @@ function render(data) {
   } else if (completed) {
     loadFolder(folder);
   }
-  renderMessages(state.messages);
+  renderMessages(state.messages, projectChanged);
+  renderHistory();
   byId("working").hidden = !state.busy;
   byId("working-label").textContent = state.round ? `正在处理 · 第 ${state.round} 轮` : "正在开始任务…";
   renderActivity();
+  const storageError = byId("storage-error");
+  storageError.textContent = state.save_error ?? "";
+  storageError.hidden = !state.save_error;
   updateControls();
 }
 
@@ -222,7 +255,8 @@ composer.addEventListener("submit", async (event) => {
     showError("这条消息超过 6.5 KB，请缩短后发送。");
     return;
   }
-  if (await post("/api/chat", {message: text, workspace_version: state.workspace_version}) && promptField.value === text) {
+  const requestBody = {message: text, workspace_version: state.workspace_version};
+  if (await post("/api/chat", requestBody) && promptField.value === text) {
     promptField.value = "";
     updateControls();
   }
@@ -245,6 +279,17 @@ reset.addEventListener("click", async () => {
   }
 });
 
+historyList.addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-id]");
+  if (!button || button.disabled) return;
+  if (await post("/api/history", {id: button.dataset.id})) {
+    promptField.value = "";
+    updateControls();
+    setHistoryOpen(false);
+    promptField.focus();
+  }
+});
+
 byId("suggestions").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-prompt]");
   if (!button) return;
@@ -260,7 +305,10 @@ function setActivity(open) {
 
 toggle.addEventListener("click", () => setActivity(!activity.classList.contains("open")));
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !fileDialog.open && !workspaceDialog.open) setFilesOpen(false);
+  if (event.key === "Escape" && !fileDialog.open && !workspaceDialog.open) {
+    setFilesOpen(false);
+    setHistoryOpen(false);
+  }
   if (event.key === "Escape" && activity.classList.contains("open")) {
     setActivity(false);
     toggle.focus();
@@ -270,7 +318,16 @@ document.addEventListener("keydown", (event) => {
 function setFilesOpen(open) {
   byId("file-browser").classList.toggle("open", open);
   byId("files-toggle").setAttribute("aria-expanded", String(open));
+  if (open) setHistoryOpen(false);
 }
+
+function setHistoryOpen(open) {
+  historyPanel.classList.toggle("open", open);
+  historyToggle.setAttribute("aria-expanded", String(open));
+  if (open) setFilesOpen(false);
+}
+
+historyToggle.addEventListener("click", () => setHistoryOpen(!historyPanel.classList.contains("open")));
 
 async function loadFolder(path) {
   const id = ++listingRequest;

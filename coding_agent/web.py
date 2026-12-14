@@ -4,12 +4,14 @@ import json
 import secrets
 import threading
 import traceback
+from dataclasses import replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .agent import Agent, Model
+from .history import Conversation, History, HistoryError
 from .workspace import Workspace
 
 ASSETS = Path(__file__).with_name("web_assets")
@@ -22,21 +24,23 @@ PAGES = {
 
 class ChatSession:
     def __init__(self, model: Model, workspace: Workspace, model_name: str, max_rounds: int,
-                 secret: str = ""):
-        self.workspace = workspace
+                 history: History, secret: str = ""):
+        self.default_workspace = workspace
+        self.workspace: Workspace | None = workspace
         self.model_name = model_name
         self.max_rounds = max_rounds
+        self.history = history
         self.secret = secret
         self.token = secrets.token_urlsafe(24)
         self.lock = threading.Lock()
         self.agent = Agent(model, workspace, lambda _: None, secret, self._record)
-        self.messages: list[dict] = []
-        self.tools: list[dict] = []
         self.busy = False
-        self.round = 0
-        self.result: dict | None = None
         self.revision = 0
         self.workspace_version = 0
+        self.save_error = ""
+        allow_run = "run_tests" in workspace.handlers
+        chat = history.latest(str(workspace.root), allow_run) or Conversation(str(workspace.root), allow_run)
+        self._activate(chat, workspace)
 
     def _redact(self, value: str) -> str:
         return value.replace(self.secret, "[redacted]") if self.secret else value
@@ -45,23 +49,29 @@ class ChatSession:
         with self.lock:
             return {
                 "token": self.token, "revision": self.revision, "busy": self.busy,
-                "messages": self.messages.copy(), "tools": self.tools.copy(), "result": self.result,
-                "model": self.model_name, "workspace": str(self.workspace.root),
-                "workspace_name": self.workspace.root.name or str(self.workspace.root),
+                "messages": self.chat.messages.copy(), "tools": self.chat.tools.copy(), "result": self.chat.result,
+                "conversation_id": self.chat.id, "conversations": self.history.list(), "save_error": self.save_error,
+                "model": self.model_name, "workspace": self.chat.workspace,
+                "workspace_name": Path(self.chat.workspace).name or self.chat.workspace,
+                "workspace_available": self.workspace is not None,
                 "workspace_version": self.workspace_version,
-                "allow_run": "run_tests" in self.workspace.handlers,
-                "round": self.round, "max_rounds": self.max_rounds,
+                "allow_run": self.chat.allow_run,
+                "permanent_delete": self.default_workspace.permanent_delete,
+                "round": self.chat.round, "round_limit": self.chat.round_limit, "max_rounds": self.max_rounds,
             }
 
     def submit(self, message: str, workspace_version: int) -> bool:
         with self.lock:
-            if self.busy or workspace_version != self.workspace_version:
+            if self.busy or self.workspace is None or workspace_version != self.workspace_version:
                 return False
+            user = {"role": "user", "content": self._redact(message)}
+            pending = replace(self.chat, messages=[*self.chat.messages, user], tools=[], result=None,
+                              round=0, round_limit=self.max_rounds)
+            if not self.history.save(pending):
+                return False
+            self.chat = pending
             self.busy = True
-            self.tools = []
-            self.result = None
-            self.round = 0
-            self.messages.append({"role": "user", "content": self._redact(message)})
+            self.save_error = ""
             self.revision += 1
         threading.Thread(target=self._run, args=(message,), daemon=True).start()
         return True
@@ -70,35 +80,55 @@ class ChatSession:
         with self.lock:
             if self.busy:
                 return False
-            self._reset()
+            workspace = self.workspace or self.default_workspace
+            self._activate(Conversation(str(workspace.root), "run_tests" in workspace.handlers), workspace)
         return True
 
-    def _reset(self) -> None:
-        self.agent.reset()
-        self.messages.clear()
-        self.tools.clear()
-        self.result = None
-        self.round = 0
+    def _activate(self, chat: Conversation, workspace: Workspace | None) -> None:
+        if chat.messages and chat.messages[-1]["role"] == "user":
+            notice = {"role": "assistant", "content": "上一条任务没有保存回复。可以先检查工作区，再继续对话。"}
+            chat = replace(chat, messages=[*chat.messages, notice], context=[*chat.context, [chat.messages[-1]], [notice]])
+        self.chat = chat
+        self.workspace = workspace
+        if workspace is not None:
+            self.agent.workspace = workspace
+        self.agent.history = chat.context.copy()
+        self.save_error = ""
+        self.workspace_version += 1
         self.revision += 1
+
+    def open_history(self, conversation_id: str) -> bool:
+        with self.lock:
+            if self.busy:
+                return False
+            chat = self.history.load(conversation_id)
+            if chat is None:
+                raise ValueError("这条历史对话不存在。")
+            try:
+                workspace = Workspace(Path(chat.workspace), chat.allow_run,
+                                      permanent_delete=self.default_workspace.permanent_delete)
+            except (OSError, ValueError):
+                workspace = None
+            self._activate(chat, workspace)
+        return True
 
     def change_workspace(self, path: str, allow_run: bool) -> bool:
         root = Path(path)
         if not root.is_absolute():
             raise ValueError("请输入已存在目录的完整路径。")
-        workspace = Workspace(root, allow_run)
+        workspace = Workspace(root, allow_run, permanent_delete=self.default_workspace.permanent_delete)
         with self.lock:
             if self.busy:
                 return False
-            self.workspace = workspace
-            self.agent.workspace = workspace
-            self.workspace_version += 1
-            self._reset()
+            self._activate(Conversation(str(workspace.root), allow_run), workspace)
         return True
 
     def browse(self, name: str, arguments: dict) -> dict:
         with self.lock:
             workspace = self.workspace
             version = self.workspace_version
+        if workspace is None:
+            return {"ok": False, "error": "历史对话的工作区已无法访问。", "workspace_version": version}
         result = workspace.invoke(name, arguments)
         result["workspace_version"] = version
         if "lines" in result:
@@ -108,9 +138,9 @@ class ChatSession:
     def _record(self, event: dict) -> None:
         with self.lock:
             if event["kind"] == "round":
-                self.round = event["round"]
+                self.chat.round = event["round"]
             else:
-                self.tools.append(event)
+                self.chat.tools.append(event)
             self.revision += 1
 
     def _run(self, message: str) -> None:
@@ -128,8 +158,14 @@ class ChatSession:
             traceback.print_exc()
             reply = {"role": "assistant", "status": "error", "content": "执行中断，请查看启动页面的终端。"}
         with self.lock:
-            self.messages.append(reply)
-            self.result = result
+            context = json.loads(self._redact(json.dumps(self.agent.history, ensure_ascii=False)))
+            finished = replace(self.chat, messages=[*self.chat.messages, reply], context=context, result=result)
+            try:
+                if not self.history.save(finished):
+                    self.save_error = "历史记录已在另一个服务中更新。重新打开这条历史对话可查看保存版本。"
+            except HistoryError as error:
+                self.save_error = f"回复暂未保存。{error}"
+            self.chat = finished
             self.busy = False
             self.revision += 1
 
@@ -168,7 +204,10 @@ def make_server(session: ChatSession, port: int) -> ThreadingHTTPServer:
             if not self._host():
                 self._error("请从本机地址打开页面。", HTTPStatus.FORBIDDEN)
             elif self.path == "/api/state":
-                self._json(session.state())
+                try:
+                    self._json(session.state())
+                except HistoryError as error:
+                    self._error(str(error), HTTPStatus.INTERNAL_SERVER_ERROR)
             elif self.path in PAGES:
                 name, content_type = PAGES[self.path]
                 self._respond((ASSETS / name).read_bytes(), content_type)
@@ -203,6 +242,12 @@ def make_server(session: ChatSession, port: int) -> ThreadingHTTPServer:
             return data
 
         def do_POST(self) -> None:
+            try:
+                self._post()
+            except HistoryError as error:
+                self._error(str(error), HTTPStatus.INTERNAL_SERVER_ERROR)
+
+        def _post(self) -> None:
             if (not self._host() or self.headers.get("Origin") != f"http://{self.headers.get('Host')}" or
                     not secrets.compare_digest(self.headers.get("X-Chat-Token", "").encode("utf-8"), session.token.encode())):
                 self._error("会话校验失败，请刷新本地页面。", HTTPStatus.FORBIDDEN)
@@ -220,6 +265,15 @@ def make_server(session: ChatSession, port: int) -> ThreadingHTTPServer:
                     self._error("请输入消息，长度需在 6.5 KB 以内。", HTTPStatus.BAD_REQUEST)
                     return
                 accepted = session.submit(message.strip(), version)
+            elif self.path == "/api/history":
+                try:
+                    conversation_id = self._read_object().get("id")
+                    if not isinstance(conversation_id, str) or not 0 < len(conversation_id) <= 64:
+                        raise ValueError("历史对话编号无效。")
+                    accepted = session.open_history(conversation_id)
+                except (ValueError, RecursionError) as error:
+                    self._error(str(error) or "无法打开历史对话。", HTTPStatus.BAD_REQUEST)
+                    return
             elif self.path == "/api/workspace":
                 try:
                     data = self._read_object()
@@ -235,7 +289,7 @@ def make_server(session: ChatSession, port: int) -> ThreadingHTTPServer:
                 self._error("请求地址不存在。", HTTPStatus.NOT_FOUND)
                 return
             if not accepted:
-                self._error("智能体正在执行任务，或工作区已经切换。请刷新后重试。", HTTPStatus.CONFLICT)
+                self._error("智能体正在执行任务，或当前对话已变化。请重新打开对话后重试。", HTTPStatus.CONFLICT)
                 return
             self._json(session.state(), HTTPStatus.ACCEPTED)
 
@@ -248,6 +302,6 @@ def make_server(session: ChatSession, port: int) -> ThreadingHTTPServer:
 def serve(session: ChatSession, port: int, emit) -> None:
     with make_server(session, port) as server:
         emit(f"对话页面 · http://127.0.0.1:{server.server_port}")
-        emit(f"工作区 · {session.workspace.root}")
+        emit(f"工作区 · {session.chat.workspace}")
         emit("按 Ctrl+C 关闭。")
         server.serve_forever()

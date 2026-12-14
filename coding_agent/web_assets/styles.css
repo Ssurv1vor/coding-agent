@@ -38,8 +38,8 @@ h1, h2, p { margin: 0; }
 .new-chat { width: 100%; text-align: left; font-size: 14px; font-weight: 650; padding: 10px 12px; border: 1px solid #454c40; border-radius: 9px; background: #262e22; color: #def1cb; }
 .new-chat > span { margin-right: 6px; font: 18px var(--mono); vertical-align: -1px; }
 .new-chat:hover:not(:disabled) { background: #323d2a; }
-.workspace { margin-top: 32px; }
-.workspace h2, .activity h2, .file-browser h2 { font-size: 13px; font-weight: 650; color: #d9dce1; }
+.workspace { margin-top: 20px; }
+.workspace h2, .activity h2, .file-browser h2, .history-panel h2 { font-size: 13px; font-weight: 650; color: #d9dce1; }
 .workspace-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 0 0 8px 3px; }
 .small-button { background: #23262a; border: 1px solid var(--border); border-radius: 6px; padding: 4px 7px; font-size: 11px; white-space: nowrap; }
 .small-button:hover:not(:disabled) { background: #30353a; }
@@ -48,7 +48,17 @@ h1, h2, p { margin: 0; }
 .workspace-path { margin-top: 8px; color: var(--muted); font: 11px/1.55 var(--mono); overflow-wrap: anywhere; }
 .workspace-mode { margin-top: 10px; color: #c2c9bd; font-size: 11px; }
 .sidebar-footer { margin-top: auto; padding: 14px 4px 0; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
-.files-toggle { display: none; }
+.files-toggle, .history-toggle { display: none; }
+.history-panel { display: flex; flex-direction: column; min-height: 0; margin-top: 22px; }
+.history-empty { color: var(--muted); font-size: 11px; padding: 4px 3px; }
+.history-list { list-style: none; max-height: 170px; min-height: 0; overflow: auto; padding: 0; margin: 0; }
+.history-list li + li { margin-top: 3px; }
+.history-entry { display: flex; flex-direction: column; width: 100%; border: 1px solid transparent; border-radius: 7px; padding: 6px 8px; text-align: left; line-height: 1.45; background: transparent; }
+.history-entry:hover:not(:disabled) { background: #262a2e; }
+.history-entry[aria-current] { background: #252c22; border-color: #424e3b; }
+.history-title, .history-workspace { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.history-title { font-size: 12px; color: #ebeee9; }
+.history-workspace { margin-top: 2px; color: var(--muted); font: 10px var(--mono); }
 .file-browser { min-height: 0; margin-top: 23px; padding-bottom: 7px; display: flex; flex-direction: column; }
 .directory-path { display: flex; align-items: center; gap: 5px; padding: 1px 3px 6px; color: var(--muted); font: 11px/1.5 var(--mono); }
 #file-folder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -162,10 +172,11 @@ dialog::backdrop { background: #0c0e10aa; }
   .workspace-card { padding: 0 5px; background: none; border: 0; }
   .workspace-name, .workspace-path { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .workspace-path { font-size: 10px; margin-top: 2px; }
-  .files-toggle { display: block; }
-  .file-browser { display: none; position: fixed; top: 101px; left: 12px; z-index: 3; width: min(275px, calc(100vw - 24px)); max-height: 65vh; padding: 12px; margin: 0; background: #191b1e; border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 12px 42px #090a0baa; }
-  .file-browser.open { display: flex; }
-  .file-browser .workspace-heading { margin-bottom: 8px; }
+  .files-toggle, .history-toggle { display: block; }
+  .file-browser, .history-panel { display: none; position: fixed; top: 101px; left: 12px; z-index: 3; width: min(275px, calc(100vw - 24px)); max-height: 65vh; padding: 12px; margin: 0; background: #191b1e; border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 12px 42px #090a0baa; }
+  .file-browser.open, .history-panel.open { display: flex; }
+  .file-browser .workspace-heading, .history-panel .workspace-heading { margin-bottom: 8px; }
+  .history-list { max-height: 50vh; }
   .welcome { padding: 20px 16px; }
   .suggestions { grid-template-columns: minmax(0, 1fr); margin-top: 16px; }
   .suggestions button { min-height: 42px; }

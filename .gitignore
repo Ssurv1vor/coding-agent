@@ -5,5 +5,6 @@ __pycache__/
 .idea/
 *.py[cod]
 /workspace/
+/.chat-history.sqlite3*
 .agent-trash/
 

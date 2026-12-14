@@ -40,7 +40,7 @@ TOOLS = [
           ("path", "content"), path=PATH, content=TEXT),
     _tool("replace_text", "Replace one exact and unique block. Omit display line numbers; use LF.",
           ("path", "old", "new"), path=PATH, old=TEXT, new=TEXT),
-    _tool("delete_file", "Move one existing file to the workspace recovery folder. Use only for requested deletions.",
+    _tool("delete_file", "Delete one regular file using the configured deletion mode. Use only for requested deletions.",
           ("path",), path=PATH),
     _tool("run_tests", "Execute python -m unittest discover -v. Defaults to the workspace root.",
           (), path=PATH),
@@ -57,10 +57,11 @@ def _link(info: os.stat_result) -> bool:
 
 
 class Workspace:
-    def __init__(self, root: Path, allow_run: bool = False):
+    def __init__(self, root: Path, allow_run: bool = False, *, permanent_delete: bool = False):
         self.root = root.resolve(strict=True)
         if not self.root.is_dir():
             raise ValueError("工作区必须是目录")
+        self.permanent_delete = permanent_delete
         self.handlers = {
             "list_files": self.list_files,
             "read_file": self.read_file,
@@ -207,6 +208,11 @@ class Workspace:
         target = self._path(path)
         if not stat.S_ISREG(target.lstat().st_mode):
             raise ValueError("删除操作需要指定普通文件")
+        result = {"ok": True, "path": target.relative_to(self.root).as_posix(), "action": "deleted"}
+        if self.permanent_delete:
+            target.unlink()
+            return {**result, "permanent": True}
+
         trash = self.root / ".agent-trash"
         trash.mkdir(exist_ok=True)
         info = trash.lstat()
@@ -219,10 +225,7 @@ class Workspace:
         except OSError:
             entry.rmdir()
             raise
-        return {
-            "ok": True, "path": target.relative_to(self.root).as_posix(), "action": "deleted",
-            "recovery_path": moved.relative_to(self.root).as_posix(),
-        }
+        return {**result, "recovery_path": moved.relative_to(self.root).as_posix()}
 
     def run_tests(self, path: str = ".") -> dict:
         directory = self._path(path, root_allowed=True)

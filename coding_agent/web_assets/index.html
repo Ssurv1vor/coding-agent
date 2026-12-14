@@ -21,6 +21,11 @@
     <div class="layout">
       <aside class="sidebar" aria-label="工作区">
         <button type="button" id="new-chat" class="new-chat" disabled><span aria-hidden="true">+</span> 新对话</button>
+        <section id="history-panel" class="history-panel" aria-label="历史对话">
+          <div class="workspace-heading"><h2>历史对话</h2></div>
+          <p id="history-empty" class="history-empty">无历史对话</p>
+          <ul id="history-list" class="history-list"></ul>
+        </section>
         <section class="workspace">
           <div class="workspace-heading"><h2>工作区</h2><button id="open-workspace" class="small-button" type="button" disabled>更换</button></div>
           <div class="workspace-card">
@@ -29,6 +34,7 @@
             <div id="workspace-mode" class="workspace-mode"></div>
           </div>
         </section>
+        <button id="history-toggle" class="small-button history-toggle" type="button" aria-controls="history-panel" aria-expanded="false">历史</button>
         <button id="files-toggle" class="small-button files-toggle" type="button" aria-controls="file-browser" aria-expanded="false">文件</button>
         <section id="file-browser" class="file-browser" aria-label="项目文件">
           <div class="workspace-heading"><h2>项目文件</h2><button id="reload-files" class="small-button" type="button">刷新</button></div>
@@ -65,9 +71,13 @@
           <form class="composer" id="composer">
             <label for="prompt" class="sr-only">编程任务</label>
             <textarea id="prompt" rows="2" maxlength="4000" placeholder="描述一个任务，或继续刚才的对话…"></textarea>
-            <div class="composer-footer"><span>Enter 发送 · Shift+Enter 换行</span><button id="send" type="submit" disabled>发送 <span aria-hidden="true">↑</span></button></div>
+            <div class="composer-footer">
+              <span>Enter 发送 · Shift+Enter 换行</span>
+              <button id="send" type="submit" disabled>发送 <span aria-hidden="true">↑</span></button>
+            </div>
           </form>
           <p id="error" class="error" role="alert" hidden></p>
+          <p id="storage-error" class="error" role="alert" hidden></p>
         </div>
       </main>
 

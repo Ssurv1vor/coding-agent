@@ -4,8 +4,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from .agent import Agent, Outcome
-from .model import ChatClient, ModelConfig, ModelError
+from .agent import DEFAULT_MAX_ROUNDS, MAX_MODEL_ROUNDS, Agent, Outcome
+from .model import ChatClient, ModelConfig, ModelError, load_settings
 from .workspace import Workspace
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -30,7 +30,9 @@ def _options() -> argparse.Namespace:
     for command in (run, check, web):
         command.add_argument("--provider", choices=("deepseek", "qwen"), help="覆盖 .env 的模型服务商")
     for command in (run, web):
-        command.add_argument("--max-rounds", type=int, default=10, choices=range(1, 21), metavar="1..20")
+        command.add_argument("--max-rounds", type=int, default=DEFAULT_MAX_ROUNDS,
+                             choices=range(1, MAX_MODEL_ROUNDS + 1), metavar=f"1..{MAX_MODEL_ROUNDS}",
+                             help=f"默认任务轮次上限（默认 {DEFAULT_MAX_ROUNDS}）")
     return parser.parse_args()
 
 
@@ -53,14 +55,20 @@ def main() -> int:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     args = _options()
     try:
-        config = ModelConfig.load(PROJECT / ".env", args.provider)
+        settings = load_settings(PROJECT / ".env")
+        config = ModelConfig.from_settings(settings, args.provider)
         client = ChatClient(config)
         _emit(f"[模型] {config.provider} / {config.model}")
         if args.command == "check":
             client.complete([{"role": "user", "content": "Reply with OK."}])
             _emit("模型 API 连接成功。")
             return 0
+        delete_mode = settings.get("AGENT_DELETE_MODE", "recover").lower()
+        if delete_mode not in {"recover", "permanent"}:
+            raise ValueError("AGENT_DELETE_MODE 只接受 recover 或 permanent")
+        permanent_delete = delete_mode == "permanent"
         if args.command == "web":
+            from .history import History
             from .web import ChatSession, serve
 
             if not 1 <= args.port <= 65535:
@@ -69,12 +77,13 @@ def main() -> int:
             if root is None:
                 root = PROJECT / "workspace"
                 root.mkdir(exist_ok=True)
-            workspace = Workspace(root, allow_run=args.allow_run)
-            session = ChatSession(client, workspace, config.model, args.max_rounds, secret=config.key)
+            workspace = Workspace(root, allow_run=args.allow_run, permanent_delete=permanent_delete)
+            history = History(PROJECT / ".chat-history.sqlite3")
+            session = ChatSession(client, workspace, config.model, args.max_rounds, history, secret=config.key)
             serve(session, args.port, _emit)
             return 0
 
-        workspace = Workspace(args.workspace, args.allow_run)
+        workspace = Workspace(args.workspace, args.allow_run, permanent_delete=permanent_delete)
         outcome = Agent(client, workspace, _emit, config.key).run(args.task, args.max_rounds)
         _print_outcome(outcome)
         return 0 if outcome.status == "finished" and outcome.tests_ok is not False else 2

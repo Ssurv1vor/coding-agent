@@ -15,6 +15,19 @@ class ModelError(RuntimeError):
     pass
 
 
+def load_settings(env_file: Path) -> dict[str, str]:
+    settings = {}
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8-sig").splitlines():
+            if line.strip() and not line.lstrip().startswith("#"):
+                name, separator, value = line.partition("=")
+                if not separator:
+                    raise ModelError(".env 的有效行应采用 变量名=值 格式")
+                settings[name.strip()] = value.strip().strip("\"'")
+    settings.update(os.environ)
+    return settings
+
+
 @dataclass(frozen=True)
 class ModelConfig:
     provider: str
@@ -24,15 +37,10 @@ class ModelConfig:
 
     @classmethod
     def load(cls, env_file: Path, provider: str | None = None) -> ModelConfig:
-        settings = {}
-        if env_file.is_file():
-            for line in env_file.read_text(encoding="utf-8-sig").splitlines():
-                if line.strip() and not line.lstrip().startswith("#"):
-                    name, separator, value = line.partition("=")
-                    if not separator:
-                        raise ModelError(".env 的有效行应采用 变量名=值 格式")
-                    settings[name.strip()] = value.strip().strip("\"'")
-        settings.update(os.environ)
+        return cls.from_settings(load_settings(env_file), provider)
+
+    @classmethod
+    def from_settings(cls, settings: dict[str, str], provider: str | None = None) -> ModelConfig:
         provider = provider or settings.get("AGENT_PROVIDER") or "deepseek"
 
         if provider == "deepseek":
