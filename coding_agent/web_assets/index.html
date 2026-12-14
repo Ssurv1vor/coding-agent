@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>编程智能体</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">&gt;_</span><span>编程智能体</span></div>
+      <div class="header-actions">
+        <span class="model" id="model"><span class="indicator" aria-hidden="true"></span><span id="model-name">连接中</span></span>
+        <button id="activity-toggle" class="quiet-button activity-toggle" type="button" aria-controls="activity" aria-expanded="false">工具记录</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar" aria-label="工作区">
+        <button type="button" id="new-chat" class="new-chat" disabled><span aria-hidden="true">+</span> 新对话</button>
+        <section class="workspace">
+          <div class="workspace-heading"><h2>工作区</h2><button id="open-workspace" class="small-button" type="button" disabled>更换</button></div>
+          <div class="workspace-card">
+            <div id="workspace-name" class="workspace-name">正在连接</div>
+            <div id="workspace-path" class="workspace-path"></div>
+            <div id="workspace-mode" class="workspace-mode"></div>
+          </div>
+        </section>
+        <button id="files-toggle" class="small-button files-toggle" type="button" aria-controls="file-browser" aria-expanded="false">文件</button>
+        <section id="file-browser" class="file-browser" aria-label="项目文件">
+          <div class="workspace-heading"><h2>项目文件</h2><button id="reload-files" class="small-button" type="button">刷新</button></div>
+          <div class="directory-path">
+            <button id="parent-folder" class="small-button" type="button" aria-label="返回上级目录" hidden>↑</button>
+            <span id="file-folder">工作区根目录</span>
+          </div>
+          <p id="file-status" role="status"></p>
+          <ul id="file-list" class="file-list"></ul>
+        </section>
+        <div class="sidebar-footer"><span class="indicator" aria-hidden="true"></span> 本地运行</div>
+      </aside>
+
+      <main class="chat" aria-label="对话">
+        <div class="conversation" id="conversation">
+          <section class="welcome" id="welcome">
+            <span class="welcome-mark" aria-hidden="true">&gt;_</span>
+            <h1>想在工作区做什么？</h1>
+            <p>让智能体创建、查找、修改或删除当前项目中的文件。</p>
+            <div class="suggestions" id="suggestions" aria-label="示例任务">
+              <button type="button" data-prompt="看看这个工作区有哪些文件，简要说明它们的用途。">
+                <span class="suggestion-symbol" aria-hidden="true">≡</span><span>了解项目结构</span><span class="suggestion-arrow" aria-hidden="true">↗</span>
+              </button>
+              <button type="button" data-prompt="在当前目录创建 README.md，先查看项目内容再撰写。如果 README.md 已存在，请先告诉我。">
+                <span class="suggestion-symbol" aria-hidden="true">+</span><span>创建 README</span><span class="suggestion-arrow" aria-hidden="true">↗</span>
+              </button>
+            </div>
+          </section>
+          <div id="messages" class="messages" role="log" aria-label="对话消息" hidden></div>
+          <p id="working" class="working" role="status" hidden><span class="indicator" aria-hidden="true"></span><span id="working-label"></span></p>
+        </div>
+
+        <div class="composer-area">
+          <form class="composer" id="composer">
+            <label for="prompt" class="sr-only">编程任务</label>
+            <textarea id="prompt" rows="2" maxlength="4000" placeholder="描述一个任务，或继续刚才的对话…"></textarea>
+            <div class="composer-footer"><span>Enter 发送 · Shift+Enter 换行</span><button id="send" type="submit" disabled>发送 <span aria-hidden="true">↑</span></button></div>
+          </form>
+          <p id="error" class="error" role="alert" hidden></p>
+        </div>
+      </main>
+
+      <aside id="activity" class="activity" aria-label="工具记录">
+        <div class="activity-heading"><h2>工具记录</h2><span id="round" class="round"></span></div>
+        <p id="activity-empty" class="activity-empty">工具开始执行后，这里会显示读取、改动和测试记录。</p>
+        <ol id="tools" class="tools" aria-label="最近一条任务的工具调用"></ol>
+        <section id="result" class="result" aria-label="任务结果" hidden>
+          <h2>本轮结果</h2>
+          <ul id="result-items"></ul>
+        </section>
+      </aside>
+    </div>
+  </div>
+  <dialog id="workspace-dialog" aria-labelledby="workspace-title">
+    <form id="workspace-form">
+      <div class="dialog-heading"><h2 id="workspace-title">打开项目目录</h2><button class="small-button" type="button" data-close="workspace-dialog">关闭</button></div>
+      <label for="workspace-input">本机完整路径</label>
+      <input id="workspace-input" type="text" required maxlength="1024" spellcheck="false" autocomplete="off">
+      <label class="checkbox"><input id="allow-tests" type="checkbox"> 允许在此目录运行 unittest</label>
+      <p id="workspace-error" class="error" role="alert" hidden></p>
+      <div class="dialog-footer"><span>更换工作区后会开始新对话。</span><button class="primary-button" type="submit">打开目录</button></div>
+    </form>
+  </dialog>
+  <dialog id="file-dialog" class="file-dialog" aria-labelledby="preview-title">
+    <div class="dialog-heading"><h2 id="preview-title">文件预览</h2><button class="small-button" type="button" data-close="file-dialog">关闭</button></div>
+    <pre id="preview-text"></pre>
+    <div class="dialog-footer"><span id="preview-range"></span><button id="preview-next" class="small-button" type="button" hidden>下一段</button></div>
+  </dialog>
+</body>
+</html>

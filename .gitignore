@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+.idea/
+*.py[cod]
+/workspace/
+.agent-trash/
+
